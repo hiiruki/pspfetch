@@ -4,11 +4,13 @@ A [neofetch](https://github.com/dylanaraps/neofetch)/[fastfetch](https://github.
 
 ![pspfetch running in PPSSPP](docs/screenshot.png)
 
-Captured with pspfetch's own screenshot button in PPSSPP, which reports itself as a PSP-2000.
+Captured with pspfetch's own screenshot button in a PPSSPP development build, which emulates a PSP-2000 running ARK. On real hardware the Board and CFW lines show your own motherboard and CFW.
 
 ## Features
 
 - Nickname, PSP model and generation (01g–11g).
+- **Board:** motherboard (TA-079 … TA-097) from the Tachyon, Baryon and Pommel chip versions.
+- **CFW:** PRO-x, ARK-4/ARK-5 with version, or ME/LME.
 - Firmware version, uptime, CPU and bus clock.
 - Free user RAM, memory stick capacity and usage.
 - **Packages:** PSP and PS1 EBOOTs in `ms0:/PSP/GAME`, ISO/CSO/ZSO/JSO/DAX images in `ms0:/ISO` (one level of category folders included).
@@ -30,7 +32,7 @@ The screen refreshes every second.
 ## Requirements
 
 - A PSP running a CFW or HEN (PRO-C, ARK-4/ARK-5, LME). The EBOOT is unsigned, so official firmware refuses to run it.
-- The model is read with `kuKernelGetModel()` from the CFW's KUBridge.
+- The model is read with `kuKernelGetModel()` from the CFW's KUBridge. The motherboard is read by running the sysreg/syscon driver functions through the CFW's `sctrlHENFindFunction()` and `kuKernelCall()`, so no extra kernel module is needed.
 
 ## Install
 
@@ -68,7 +70,9 @@ docker run --rm -v "$PWD":/src -w /src pspdev/pspdev:latest \
 
 ## Limitations
 
-- User-mode APIs only. Motherboard model (TA-0xx), CFW version and battery serial are not shown yet.
+- Battery serial is not shown yet.
+- CFW names come from each CFW's `sctrlHENGetVersion()` value (PRO `0x1001`+, ME/LME `0x1000`, ARK its minor version). Infinity is reported as the CFW it boots (e.g. PRO-C).
+- The motherboard table follows [iplsdk](https://github.com/DaveeFTW/iplsdk). Boards that report identical chip versions (TA-088v1/v2, TA-096/097) cannot be told apart. Unknown combinations are shown raw (`T… B… P…`).
 - Only `ms0:` is scanned for packages and plugins, so PSP go internal storage (`ef0:`) is not counted.
 - WiFi security codes 0–3 map to open/WEP-64/WEP-128/WPA. Other codes are shown raw (`type N`) until they are mapped on hardware.
 - PPSSPP does not implement `scePowerGetBatteryVolt` or the battery capacity calls, so voltage and the Capacity line are hidden there.
