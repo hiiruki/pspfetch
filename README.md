@@ -2,34 +2,30 @@
 
 A [neofetch](https://github.com/dylanaraps/neofetch)/[fastfetch](https://github.com/fastfetch-cli/fastfetch)-style system info screen for the PSP.
 
-```
- ________________________     user@PSP-3000
-/      .------------.    \    -------------
-|  ^   |            | /\ |    OS: PSP System Software 6.61
-| < >  |    PSP     |[] O|    Host: PSP-3000 (04g)
-|  v   |            | X  |    Uptime: 0h 12m 5s
-| (o)  '------------'    |    CPU: Allegrex MIPS32 @ 333 MHz
-\________________________/    GPU: Graphics Engine @ 166 MHz
-                              Display: 480x272 LCD
-                              Memory: 23.3 MiB free (64 MiB total)
-                              Disk (ms0): 3.1 / 7.4 GiB (41%)
-                              Battery: 87% [AC] charging
-                              Power: 4.12 V  31 C
-                              WLAN: switch on
-                              MAC: 00:1D:D9:XX:XX:XX
-                              Time: 2026-12-04 23:24:22
-```
+![pspfetch running in PPSSPP](docs/screenshot.png)
 
-The output above is illustrative. Actual values depend on the device.
+Captured with pspfetch's own screenshot button in PPSSPP, which reports itself as a PSP-2000.
 
 ## Features
 
 - Nickname, PSP model and generation (01g–11g).
 - Firmware version, uptime, CPU and bus clock.
 - Free user RAM, memory stick capacity and usage.
+- **Packages:** PSP and PS1 EBOOTs in `ms0:/PSP/GAME`, ISO/CSO/ZSO/JSO/DAX images in `ms0:/ISO` (one level of category folders included).
+- **Plugins:** enabled and total entries from ARK's `SEPLUGINS/plugins.txt`, or PRO's `vsh.txt`/`game.txt`/`pops.txt`.
 - Battery: percentage, AC/charging state, voltage, temperature, time left.
+- **Capacity:** remaining and full-charge mAh, with health relative to the stock pack (or a 2200 mAh extended pack).
 - WLAN switch state, MAC address, date and time.
-- Refreshes every second. Exit with **X** or **HOME**.
+- **WiFi:** saved network profiles with their security type (the PSP supports open, WEP and WPA/WPA2-PSK only).
+
+## Controls
+
+| Button | Action |
+|--------|--------|
+| □ | Save a screenshot to `ms0:/PICTURE/pspfetch_<date>_<time>.bmp` (viewable in the XMB Photo app) |
+| X / HOME | Exit |
+
+The screen refreshes every second.
 
 ## Requirements
 
@@ -73,7 +69,9 @@ docker run --rm -v "$PWD":/src -w /src pspdev/pspdev:latest \
 ## Limitations
 
 - User-mode APIs only. Motherboard model (TA-0xx), CFW version and battery serial are not shown yet.
-- PPSSPP does not show battery voltage, because it does not implement `scePowerGetBatteryVolt`.
+- Only `ms0:` is scanned for packages and plugins, so PSP go internal storage (`ef0:`) is not counted.
+- WiFi security codes 0–3 map to open/WEP-64/WEP-128/WPA. Other codes are shown raw (`type N`) until they are mapped on hardware.
+- PPSSPP does not implement `scePowerGetBatteryVolt` or the battery capacity calls, so voltage and the Capacity line are hidden there.
 
 ## Releases and versioning
 
