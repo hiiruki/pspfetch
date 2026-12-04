@@ -15,6 +15,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 PSP_MODULE_INFO("pspfetch", 0, VERSION_MAJOR, VERSION_MINOR); // set by CMake from version.txt
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
@@ -49,6 +50,7 @@ typedef struct {
 } MsInfo;
 
 static int row;
+static char packages[48]; // scanned once at startup: directory walks are slow on a memory stick
 
 // Print "label: value" on the next info row, padded so stale text is overwritten.
 static void info(const char *label, const char *fmt, ...) {
@@ -73,6 +75,96 @@ static const char *model_name(int m) {
     case 10: return "PSP Street (E1000)";
     default: return "PSP-3000"; // 03g, 04g, 07g, 09g
     }
+}
+
+// Copy string `key` from a PARAM.SFO image. The data comes from files on the
+// memory stick, so every offset is bounds-checked.
+static int sfo_string(const char *sfo, u32 len, const char *key, char *out, u32 outlen) {
+    u32 keys, data, count;
+    if (len < 20 || memcmp(sfo, "\0PSF", 4)) return 0;
+    memcpy(&keys, sfo + 8, 4);
+    memcpy(&data, sfo + 12, 4);
+    memcpy(&count, sfo + 16, 4);
+    for (u32 i = 0; i < count && 20 + (i + 1) * 16 <= len; i++) {
+        u16 koff;
+        u32 dlen, doff;
+        const char *e = sfo + 20 + i * 16; // key_off u16, fmt u16, len, max_len, data_off
+        memcpy(&koff, e, 2);
+        memcpy(&dlen, e + 4, 4);
+        memcpy(&doff, e + 12, 4);
+        if (keys >= len || koff >= len - keys || strncmp(sfo + keys + koff, key, len - keys - koff)) continue;
+        if (data >= len || doff >= len - data || dlen > len - data - doff) return 0;
+        if (dlen > outlen - 1) dlen = outlen - 1;
+        memcpy(out, sfo + data + doff, dlen);
+        out[dlen] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+// CATEGORY of an EBOOT.PBP: "ME" is a PS1 game, "MG"/"EG" are PSP homebrew/games.
+static int pbp_category(const char *path, char *out, u32 outlen) {
+    u32 hdr[4]; // magic, version, PARAM.SFO offset, ICON0 offset
+    char sfo[2048];
+    int n = 0;
+    SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+    if (fd < 0) return 0;
+    if (sceIoRead(fd, hdr, sizeof hdr) == sizeof hdr && hdr[0] == 0x50425000 && hdr[3] > hdr[2]) {
+        u32 len = hdr[3] - hdr[2];
+        sceIoLseek32(fd, hdr[2], PSP_SEEK_SET);
+        n = sceIoRead(fd, sfo, len < sizeof sfo ? len : sizeof sfo);
+    }
+    sceIoClose(fd);
+    return n > 0 && sfo_string(sfo, n, "CATEGORY", out, outlen);
+}
+
+static int is_iso(const char *name) {
+    static const char *exts[] = {".iso", ".cso", ".zso", ".jso", ".dax"};
+    const char *ext = strrchr(name, '.');
+    for (int i = 0; ext && i < (int)(sizeof exts / sizeof *exts); i++)
+        if (!strcasecmp(ext, exts[i])) return 1;
+    return 0;
+}
+
+// Count ISO images in `path`, descending `depth` levels into category folders.
+static int count_isos(const char *path, int depth) {
+    int n = 0;
+    SceIoDirent d;
+    SceUID dir = sceIoDopen(path);
+    if (dir < 0) return 0;
+    memset(&d, 0, sizeof d); // Dread needs a zeroed dirent every call
+    while (sceIoDread(dir, &d) > 0) {
+        if (!FIO_S_ISDIR(d.d_stat.st_mode)) {
+            n += is_iso(d.d_name);
+        } else if (depth > 0 && d.d_name[0] != '.') {
+            char sub[300];
+            snprintf(sub, sizeof sub, "%s/%s", path, d.d_name);
+            n += count_isos(sub, depth - 1);
+        }
+        memset(&d, 0, sizeof d);
+    }
+    sceIoDclose(dir);
+    return n;
+}
+
+static void scan_packages(void) {
+    int psp = 0, ps1 = 0;
+    SceIoDirent d;
+    SceUID dir = sceIoDopen("ms0:/PSP/GAME");
+    if (dir >= 0) {
+        memset(&d, 0, sizeof d);
+        while (sceIoDread(dir, &d) > 0) {
+            char path[300], cat[4];
+            snprintf(path, sizeof path, "ms0:/PSP/GAME/%s/EBOOT.PBP", d.d_name);
+            if (d.d_name[0] != '.' && FIO_S_ISDIR(d.d_stat.st_mode) && pbp_category(path, cat, sizeof cat)) {
+                if (!strcmp(cat, "ME")) ps1++;
+                else psp++;
+            }
+            memset(&d, 0, sizeof d);
+        }
+        sceIoDclose(dir);
+    }
+    snprintf(packages, sizeof packages, "%d PSP, %d PS1, %d ISO", psp, ps1, count_isos("ms0:/ISO", 1));
 }
 
 static void draw(const char *nick, int model) {
@@ -122,6 +214,7 @@ static void draw(const char *nick, int model) {
     } else {
         info("Disk (ms0)", "not inserted");
     }
+    info("Packages", "%s", packages);
 
     if (scePowerIsBatteryExist()) {
         int life = scePowerGetBatteryLifeTime(); // minutes, negative while charging/unknown
@@ -192,6 +285,7 @@ int main(void) {
     sceUtilityGetSystemParamString(PSP_SYSTEMPARAM_ID_STRING_NICKNAME, nick, sizeof nick);
     nick[20] = '\0'; // keep the title on one line
     int model = kuKernelGetModel();
+    scan_packages();
 
     SceCtrlData pad;
     sceCtrlPeekBufferPositive(&pad, 1);
