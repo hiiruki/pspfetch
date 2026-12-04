@@ -12,6 +12,7 @@
 #include <pspwlan.h>
 #include <psputility.h>
 #include <kubridge.h>
+#include <systemctrl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -55,6 +56,7 @@ static char plugins[48];
 static char wifi[4][48]; // first saved network profiles: "SSID [security]"
 static int wifi_shown, wifi_total;
 static char status[72]; // result of the last screenshot
+static char cfw[40], board[48]; // detected once at startup
 
 // Print "label: value" on the next info row, padded so stale text is overwritten.
 static void info(const char *label, const char *fmt, ...) {
@@ -225,6 +227,99 @@ static void scan_wifi(void) {
     }
 }
 
+// Run a kernel function looked up by NID through the CFW (sctrlHENFindFunction
+// resolves NIDs across firmwares) via KUBridge's kuKernelCall. PRO, ARK-4 and
+// ARK-5 export both. *ok is 0 when the function was not found or not called.
+static u32 kcall(const char *mod, const char *lib, u32 nid, u32 arg, int *ok) {
+    u32 fn = sctrlHENFindFunction(mod, lib, nid);
+    struct KernelCallArg a = {.arg1 = arg};
+    *ok = fn && kuKernelCall((void *)fn, &a) == 0;
+    return a.ret1;
+}
+
+// sctrlHENGetVersion: 0x1000 on ME/LME, 0x1001 + n on PRO (PRO-C 0x1003, PRO-D 0x1004),
+// ARK's minor version on ARK (micro version in sctrlHENGetMinorVersion).
+static int detect_cfw(void) {
+    int v = sctrlHENGetVersion(), minor = sctrlHENGetMinorVersion();
+    if (v < 0) { // no SystemCtrl: an emulator, or a HEN without it
+        snprintf(cfw, sizeof cfw, "not detected");
+        return 0;
+    }
+    if (v == 0x1000) {
+        snprintf(cfw, sizeof cfw, "ME/LME");
+    } else if (v > 0x1000 && v <= 0x101A) {
+        snprintf(cfw, sizeof cfw, "PRO-%c", 'A' + v - 0x1001);
+    } else {
+        // ARK's major comes from sctrlSEGetVersion, which PRO lacks: look it up
+        // instead of importing it, so the EBOOT still loads on PRO.
+        int ok;
+        u32 major = kcall("SystemControl", "SystemCtrlForUser", 0xB47C9D77, 0, &ok);
+        if (ok) snprintf(cfw, sizeof cfw, "ARK-%lu (%lu.%d.%d)", major, major, v, minor);
+        else snprintf(cfw, sizeof cfw, "ARK (?.%d.%d)", v, minor);
+    }
+    return 1;
+}
+
+typedef struct {
+    u32 tachyon, baryon, pommel;
+    const char *name;
+} Board;
+
+// Chip versions per motherboard, from iplsdk (github.com/DaveeFTW/iplsdk, MIT),
+// src/model/model.c. Boards that report identical versions share an entry.
+static const Board boards[] = {
+    {0x00140000, 0x00010600, 0x103, "TA-079v1"},
+    {0x00140000, 0x00020600, 0x103, "TA-079v2"},
+    {0x00140000, 0x00030600, 0x103, "TA-079v3"},
+    {0x00200000, 0x00030600, 0x103, "TA-079v4"},
+    {0x00200000, 0x00040600, 0x103, "TA-079v5"},
+    {0x00300000, 0x00040600, 0x103, "TA-081v1"},
+    {0x00300000, 0x00040600, 0x104, "TA-081v2"},
+    {0x00400000, 0x00114000, 0x112, "TA-082"},
+    {0x00400000, 0x00121000, 0x112, "TA-086"},
+    {0x00500000, 0x0022B200, 0x123, "TA-085v1"},
+    {0x00500000, 0x00234000, 0x123, "TA-085v2"},
+    {0x00500000, 0x00243000, 0x123, "TA-088v1/v2"},
+    {0x00600000, 0x00243000, 0x123, "TA-088v3"},
+    {0x00500000, 0x00243000, 0x132, "TA-090v1"},
+    {0x00600000, 0x00263100, 0x132, "TA-090v2"},
+    {0x00600000, 0x00263100, 0x133, "TA-090v3"},
+    {0x00600000, 0x00285000, 0x133, "TA-092"},
+    {0x00810000, 0x002C4000, 0x141, "TA-093v1"},
+    {0x00810000, 0x002C4000, 0x143, "TA-093v2"},
+    {0x00720000, 0x00304000, 0x133, "TA-091"},
+    {0x00800000, 0x002E4000, 0x154, "TA-095v0"},
+    {0x00810000, 0x002E4000, 0x154, "TA-095v1"},
+    {0x00820000, 0x002E4000, 0x154, "TA-095v2"},
+    {0x00810000, 0x012E4000, 0x154, "TA-095v3"},
+    {0x00820000, 0x012E4000, 0x154, "TA-095v4"},
+    {0x00900000, 0x00403000, 0x154, "TA-096/097"},
+};
+
+static void detect_board(void) {
+    int ok, ok_baryon, ok_pommel;
+    u32 baryon = 0, pommel = 0;
+    u32 tachyon = kcall("sceSYSREG_Driver", "sceSysreg_driver", 0xE2A5D1EE, 0, &ok);
+    // The syscon getters return a negative error code when the chip does not answer.
+    int err_baryon = (int)kcall("sceSYSCON_Driver", "sceSyscon_driver", 0x7EC5A957, (u32)&baryon, &ok_baryon);
+    int err_pommel = (int)kcall("sceSYSCON_Driver", "sceSyscon_driver", 0xE7E87741, (u32)&pommel, &ok_pommel);
+    ok_baryon = ok_baryon && err_baryon >= 0;
+    ok_pommel = ok_pommel && err_pommel >= 0;
+    if (!ok || !ok_baryon) {
+        snprintf(board, sizeof board, "n/a");
+        return;
+    }
+    for (int i = 0; i < (int)(sizeof boards / sizeof *boards); i++) {
+        const Board *b = &boards[i];
+        // Without a Pommel version (e.g. PPSSPP) the first board that fits wins.
+        if (b->tachyon == tachyon && b->baryon == baryon && (!ok_pommel || b->pommel == pommel)) {
+            snprintf(board, sizeof board, "%s", b->name);
+            return;
+        }
+    }
+    snprintf(board, sizeof board, "unknown (T%06lX B%08lX P%03lX)", tachyon, baryon, pommel);
+}
+
 static void draw(const char *nick, int model) {
     row = 1;
 
@@ -248,6 +343,8 @@ static void draw(const char *nick, int model) {
     info("OS", "PSP System Software %x.%x%x",
          (fw >> 24) & 0xF, (fw >> 16) & 0xF, (fw >> 8) & 0xF);
     info("Host", "%s (%02dg)", model_name(model), model + 1);
+    info("Board", "%s", board);
+    info("CFW", "%s", cfw);
 
     u32 up = (u32)(sceKernelGetSystemTimeWide() / 1000000);
     info("Uptime", "%luh %lum %lus", up / 3600, up / 60 % 60, up % 60);
@@ -420,6 +517,8 @@ int main(void) {
     scan_packages();
     scan_plugins();
     scan_wifi();
+    if (detect_cfw()) detect_board();
+    else snprintf(board, sizeof board, "n/a (needs CFW)");
 
     SceCtrlData pad;
     sceCtrlPeekBufferPositive(&pad, 1);

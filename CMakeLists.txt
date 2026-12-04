@@ -12,7 +12,7 @@ target_compile_definitions(pspfetch PRIVATE
     VERSION_MINOR=${PROJECT_VERSION_MINOR})
 # psputility last: libc also pulls sceUtility stubs, which must stay contiguous.
 target_link_libraries(pspfetch
-    pspdebug pspdisplay pspge pspctrl psppower psprtc pspwlan pspkubridge psputility)
+    pspdebug pspdisplay pspge pspctrl psppower psprtc pspwlan pspkubridge pspsystemctrl_user psputility)
 
 create_pbp_file(
     TARGET pspfetch
