@@ -51,6 +51,7 @@ typedef struct {
 
 static int row;
 static char packages[48]; // scanned once at startup: directory walks are slow on a memory stick
+static char plugins[48];
 
 // Print "label: value" on the next info row, padded so stale text is overwritten.
 static void info(const char *label, const char *fmt, ...) {
@@ -167,6 +168,40 @@ static void scan_packages(void) {
     snprintf(packages, sizeof packages, "%d PSP, %d PS1, %d ISO", psp, ps1, count_isos("ms0:/ISO", 1));
 }
 
+// Count plugin lines in ARK's plugins.txt ("vsh, ms0:/x.prx, on") or, when it
+// is absent, PRO's vsh/game/pops.txt ("ms0:/x.prx 1"). The last field is the state.
+static void scan_plugins(void) {
+    static const char *ark[] = {"plugins.txt"}, *pro[] = {"vsh.txt", "game.txt", "pops.txt"};
+    const char **files = pro, *cfw = "PRO";
+    int nfiles = 3, on = 0, total = 0;
+    SceIoStat st;
+    if (sceIoGetstat("ms0:/SEPLUGINS/plugins.txt", &st) >= 0) files = ark, nfiles = 1, cfw = "ARK";
+
+    for (int i = 0; i < nfiles; i++) {
+        char path[64], buf[4096]; // shortcut: lines past 4 KiB are ignored, enough for typical lists
+        snprintf(path, sizeof path, "ms0:/SEPLUGINS/%s", files[i]);
+        SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+        if (fd < 0) continue;
+        int len = sceIoRead(fd, buf, sizeof buf - 1);
+        sceIoClose(fd);
+        if (len <= 0) continue;
+        buf[len] = '\0';
+        for (char *line = strtok(buf, "\r\n"); line; line = strtok(NULL, "\r\n")) {
+            char *end = line + strlen(line);
+            while (*line == ' ' || *line == '\t') line++;
+            while (end > line && (end[-1] == ' ' || end[-1] == '\t')) *--end = '\0';
+            if (!*line || *line == '#' || *line == ';') continue;
+            char *state = end;
+            while (state > line && !strchr(" \t,", state[-1])) state--;
+            total++;
+            on += !strcmp(state, "1") || !strcasecmp(state, "on") ||
+                  !strcasecmp(state, "enabled") || !strcasecmp(state, "true");
+        }
+    }
+    if (total) snprintf(plugins, sizeof plugins, "%d enabled, %d total (%s)", on, total, cfw);
+    else snprintf(plugins, sizeof plugins, "none");
+}
+
 static void draw(const char *nick, int model) {
     row = 1;
 
@@ -215,6 +250,7 @@ static void draw(const char *nick, int model) {
         info("Disk (ms0)", "not inserted");
     }
     info("Packages", "%s", packages);
+    info("Plugins", "%s", plugins);
 
     if (scePowerIsBatteryExist()) {
         int life = scePowerGetBatteryLifeTime(); // minutes, negative while charging/unknown
@@ -286,6 +322,7 @@ int main(void) {
     nick[20] = '\0'; // keep the title on one line
     int model = kuKernelGetModel();
     scan_packages();
+    scan_plugins();
 
     SceCtrlData pad;
     sceCtrlPeekBufferPositive(&pad, 1);
