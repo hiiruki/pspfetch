@@ -19,6 +19,7 @@ Captured with pspfetch's own screenshot button in a PPSSPP development build, wh
 - **Capacity:** remaining and full-charge mAh, with health relative to the stock pack (or a 2200 mAh extended pack).
 - WLAN switch state, MAC address, date and time.
 - **WiFi:** saved network profiles with their security type (the PSP supports open, WEP and WPA/WPA2-PSK only).
+- **XMB entry:** game list icon, a description panel and a background, shown when pspfetch is highlighted in **Game → Memory Stick**.
 
 ## Controls
 
@@ -54,6 +55,8 @@ cmake --build build
 ```
 
 The output is `build/EBOOT.PBP`. For a quick test, open it in [PPSSPP](https://www.ppsspp.org).
+
+The XMB images (`assets/ICON0.PNG`, `PIC0.PNG`, `PIC1.PNG`) are drawn with the PSP debug font by `assets/make_assets.py`. After changing the description text, regenerate them with `python3 assets/make_assets.py assets` (requires Pillow).
 
 macOS (Apple Silicon): use the prebuilt `pspdev-macos-latest-arm64.tar.gz` release and install its dependencies:
 

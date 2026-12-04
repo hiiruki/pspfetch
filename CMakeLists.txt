@@ -18,4 +18,7 @@ create_pbp_file(
     TARGET pspfetch
     TITLE "pspfetch"
     VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}"
+    ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/ICON0.PNG"       # 144x80 game list icon
+    PREVIEW_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/PIC0.PNG"     # 310x180 description overlay
+    BACKGROUND_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/PIC1.PNG"  # 480x272 background
 )
