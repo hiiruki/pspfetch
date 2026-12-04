@@ -264,6 +264,14 @@ static void draw(const char *nick, int model) {
         if (temp >= 0) n += snprintf(pw + n, sizeof pw - n, "%d C  ", temp);
         if (life > 0) snprintf(pw + n, sizeof pw - n, "%dh %02dm left", life / 60, life % 60);
         info("Power", "%s", pw[0] ? pw : "n/a");
+        int full = scePowerGetBatteryFullCapacity(), remain = scePowerGetBatteryRemainCapacity();
+        if (full > 0 && remain >= 0) {
+            // Stock pack per model: 1800 mAh (1000), 930 (go), 1200 (others).
+            // A full charge nearer to 2200 mAh than to stock means an extended pack.
+            int design = model == 0 ? 1800 : model == 4 ? 930 : 1200;
+            if (full > (design + 2200) / 2) design = 2200;
+            info("Capacity", "%d / %d mAh (health %d%%)", remain, full, full * 100 / design);
+        }
     } else {
         info("Battery", "none (AC only)");
         info("Power", "-");
