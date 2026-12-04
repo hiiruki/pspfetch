@@ -62,6 +62,13 @@ The output is `build/EBOOT.PBP`. For a quick test, open it in [PPSSPP](https://w
 
 The XMB images (`assets/ICON0.PNG`, `PIC0.PNG`, `PIC1.PNG`) are drawn with the PSP debug font by `assets/make_assets.py`. After changing the description text, regenerate them with `python3 assets/make_assets.py assets` (requires Pillow).
 
+For hardware bug reports there is a diagnostics build. It shows the raw kernel-call and battery readings under the logo and writes them to `ms0:/pspfetch_debug.txt`:
+
+```bash
+psp-cmake -B build-debug -DCMAKE_BUILD_TYPE=Release -DPSPFETCH_DEBUG=ON
+cmake --build build-debug
+```
+
 macOS (Apple Silicon): use the prebuilt `pspdev-macos-latest-arm64.tar.gz` release and install its dependencies:
 
 ```bash

@@ -320,6 +320,71 @@ static void detect_board(void) {
     snprintf(board, sizeof board, "unknown (T%06lX B%08lX P%03lX)", tachyon, baryon, pommel);
 }
 
+#ifdef PSPFETCH_DEBUG
+// Debug build (-DPSPFETCH_DEBUG=ON): raw results of every step behind the Board and
+// battery lines, shown under the logo and saved to ms0:/pspfetch_debug.txt.
+#define DBG_ROWS 20
+#define DBG_COLS 28 // fits between the screen edge and the info column
+static char dbg[DBG_ROWS][DBG_COLS];
+static int ndbg;
+
+static void dlog(const char *fmt, ...) {
+    if (ndbg == DBG_ROWS) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(dbg[ndbg++], DBG_COLS, fmt, ap);
+    va_end(ap);
+}
+
+// Look a function up and call it in kernel mode the way kcall() does, logging each step.
+static void probe(const char *tag, const char *mod, const char *lib, u32 nid) {
+    u32 out = 0xDEADBEEF;
+    u32 fn = sctrlHENFindFunction(mod, lib, nid);
+    struct KernelCallArg a = {.arg1 = (u32)&out};
+    int rc = fn ? kuKernelCall((void *)fn, &a) : 0;
+    dlog("%s fn %08lX", tag, fn);
+    dlog(" rc %d r %08lX o %08lX", rc, fn ? a.ret1 : 0, out);
+}
+
+static void debug_probe(void) {
+    static u8 modbuf[1024] __attribute__((aligned(64))); // bigger than any firmware's SceModule
+    dlog("HEN %X min %d model %d", sctrlHENGetVersion(), sctrlHENGetMinorVersion(), kuKernelGetModel());
+    dlog("SYSREG mod %d", kuKernelFindModuleByName("sceSYSREG_Driver", (SceModule *)modbuf));
+    dlog("SYSCON mod %d", kuKernelFindModuleByName("sceSYSCON_Driver", (SceModule *)modbuf));
+    // Control: a function that surely exists, expected to return the firmware version.
+    probe("dkit", "sceSystemMemoryManager", "SysMemUserForUser", 0x3FC9AE6A);
+    probe("tach", "sceSYSREG_Driver", "sceSysreg_driver", 0xE2A5D1EE);
+    probe("bary", "sceSYSCON_Driver", "sceSyscon_driver", 0x7EC5A957);
+    probe("pomm", "sceSYSCON_Driver", "sceSyscon_driver", 0xE7E87741);
+    probe("ktmp", "scePower_Service", "scePower_driver", 0x40870DAC); // kernel alias of GetBatteryTemp
+    dlog("peek BC100040 %08X", kuKernelPeekw((void *)0xBC100040)); // Tachyon register
+    int t = scePowerGetBatteryTemp(), v = scePowerGetBatteryVolt();
+    dlog("temp %d (%08X)", t, t);
+    dlog("volt %d (%08X)", v, v);
+    dlog("btype %d", scePowerIsBatteryExist());
+
+    SceUID fd = sceIoOpen("ms0:/pspfetch_debug.txt", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (fd < 0) return;
+    for (int i = 0; i < ndbg; i++) {
+        sceIoWrite(fd, dbg[i], strlen(dbg[i]));
+        sceIoWrite(fd, "\n", 1);
+    }
+    sceIoClose(fd);
+}
+
+static void debug_draw(void) {
+    pspDebugScreenSetTextColor(C_DIM);
+    for (int i = 0; i < ndbg; i++) {
+        pspDebugScreenSetXY(0, 10 + i);
+        pspDebugScreenPrintf("%-*s", DBG_COLS - 1, dbg[i]);
+    }
+    // Live readings, to see whether temp follows the voltage over time.
+    int t = scePowerGetBatteryTemp(), v = scePowerGetBatteryVolt();
+    pspDebugScreenSetXY(0, 10 + ndbg + 1);
+    pspDebugScreenPrintf("live t %d v %d   ", t, v);
+}
+#endif
+
 static void draw(const char *nick, int model) {
     row = 1;
 
@@ -430,12 +495,18 @@ static void draw(const char *nick, int model) {
         pspDebugScreenSetBackColor(0xFF000000);
     }
 
+#ifdef PSPFETCH_DEBUG
+    debug_draw();
+#define BUILD_TAG " DEBUG"
+#else
+#define BUILD_TAG ""
+#endif
     pspDebugScreenSetXY(1, 31);
     pspDebugScreenSetTextColor(C_ACCENT);
     pspDebugScreenPrintf("%-*s", COLS - 2, status);
     pspDebugScreenSetXY(1, 32);
     pspDebugScreenSetTextColor(C_DIM);
-    pspDebugScreenPrintf("pspfetch v%s    X / HOME: exit    [ ]: screenshot", PSPFETCH_VERSION);
+    pspDebugScreenPrintf("pspfetch v%s%s    X / HOME: exit    [ ]: screenshot", PSPFETCH_VERSION, BUILD_TAG);
 }
 
 static void put32(u8 *p, u32 v) {
@@ -519,6 +590,9 @@ int main(void) {
     scan_wifi();
     if (detect_cfw()) detect_board();
     else snprintf(board, sizeof board, "n/a (needs CFW)");
+#ifdef PSPFETCH_DEBUG
+    debug_probe();
+#endif
 
     SceCtrlData pad;
     sceCtrlPeekBufferPositive(&pad, 1);
