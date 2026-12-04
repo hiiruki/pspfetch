@@ -52,6 +52,8 @@ typedef struct {
 static int row;
 static char packages[48]; // scanned once at startup: directory walks are slow on a memory stick
 static char plugins[48];
+static char wifi[4][48]; // first saved network profiles: "SSID [security]"
+static int wifi_shown, wifi_total;
 
 // Print "label: value" on the next info row, padded so stale text is overwritten.
 static void info(const char *label, const char *fmt, ...) {
@@ -202,6 +204,26 @@ static void scan_plugins(void) {
     else snprintf(plugins, sizeof plugins, "none");
 }
 
+// Saved network profiles (Settings > Network Settings). Shows why a network is
+// rejected: the PSP only supports open, WEP and WPA/WPA2-PSK.
+static void scan_wifi(void) {
+    static const char *sec[] = {"open", "WEP-64", "WEP-128", "WPA"};
+    for (int id = 1; id <= 10; id++) { // the PSP stores at most 10 profiles
+        if (sceUtilityCheckNetParam(id) != 0) continue;
+        wifi_total++;
+        if (wifi_shown == (int)(sizeof wifi / sizeof *wifi)) continue;
+        netData name = {0}, ssid = {0}, secure = {0};
+        sceUtilityGetNetParam(id, PSP_NETPARAM_NAME, &name);
+        sceUtilityGetNetParam(id, PSP_NETPARAM_SSID, &ssid);
+        sceUtilityGetNetParam(id, PSP_NETPARAM_SECURE, &secure);
+        const char *label = ssid.asString[0] ? ssid.asString : name.asString;
+        if (secure.asUint < sizeof sec / sizeof *sec)
+            snprintf(wifi[wifi_shown++], sizeof *wifi, "%.24s [%s]", label, sec[secure.asUint]);
+        else // undocumented code: show it raw so it can be mapped on hardware
+            snprintf(wifi[wifi_shown++], sizeof *wifi, "%.24s [type %lu]", label, secure.asUint);
+    }
+}
+
 static void draw(const char *nick, int model) {
     row = 1;
 
@@ -282,6 +304,13 @@ static void draw(const char *nick, int model) {
     info("WLAN", "switch %s", sceWlanGetSwitchState() ? "on" : "off");
     info("MAC", "%02X:%02X:%02X:%02X:%02X:%02X",
          mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    if (wifi_total) info("WiFi", "%d saved profile%s", wifi_total, wifi_total == 1 ? "" : "s");
+    else info("WiFi", "no saved profiles");
+    for (int i = 0; i < wifi_shown; i++) {
+        char label[16];
+        snprintf(label, sizeof label, "  #%d", i + 1);
+        info(label, "%s", wifi[i]);
+    }
 
     ScePspDateTime t;
     sceRtcGetCurrentClockLocalTime(&t);
@@ -331,6 +360,7 @@ int main(void) {
     int model = kuKernelGetModel();
     scan_packages();
     scan_plugins();
+    scan_wifi();
 
     SceCtrlData pad;
     sceCtrlPeekBufferPositive(&pad, 1);
