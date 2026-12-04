@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/hiiruki/pspfetch/compare/v0.2.0...v0.3.0) (2026-12-04)
+
+
+### Features
+
+* add XMB icon, description and background ([27770e1](https://github.com/hiiruki/pspfetch/commit/27770e138043487ffac061a22cacc694d4d035d7))
+* detect CFW version and motherboard ([3c9fc27](https://github.com/hiiruki/pspfetch/commit/3c9fc277ea001f36c84cfb8ea3410298581ee4f3))
+
 ## [0.2.0](https://github.com/hiiruki/pspfetch/compare/v0.1.0...v0.2.0) (2026-12-04)
 
 
