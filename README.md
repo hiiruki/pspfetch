@@ -4,7 +4,11 @@ A [neofetch](https://github.com/dylanaraps/neofetch)/[fastfetch](https://github.
 
 ![pspfetch running in PPSSPP](docs/screenshot.png)
 
-Captured with pspfetch's own screenshot button in a PPSSPP development build, which emulates a PSP-2000 running ARK. On real hardware the Board and CFW lines show your own motherboard and CFW.
+Captured with pspfetch's own screenshot button in a PPSSPP development build, which emulates a PSP-2000 running ARK.
+
+![pspfetch running on a real PSP-3000](docs/screenshot-psp3006.png)
+
+The same screenshot button on a real PSP-3006 (04g) with 6.61 PRO-C. On this unit the Board line reads `n/a` and the battery temperature is wrong (3768 C); both are known issues still being fixed.
 
 ## Features
 
