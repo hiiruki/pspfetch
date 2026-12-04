@@ -54,6 +54,7 @@ static char packages[48]; // scanned once at startup: directory walks are slow o
 static char plugins[48];
 static char wifi[4][48]; // first saved network profiles: "SSID [security]"
 static int wifi_shown, wifi_total;
+static char status[72]; // result of the last screenshot
 
 // Print "label: value" on the next info row, padded so stale text is overwritten.
 static void info(const char *label, const char *fmt, ...) {
@@ -332,9 +333,67 @@ static void draw(const char *nick, int model) {
         pspDebugScreenSetBackColor(0xFF000000);
     }
 
+    pspDebugScreenSetXY(1, 31);
+    pspDebugScreenSetTextColor(C_ACCENT);
+    pspDebugScreenPrintf("%-*s", COLS - 2, status);
     pspDebugScreenSetXY(1, 32);
     pspDebugScreenSetTextColor(C_DIM);
-    pspDebugScreenPrintf("pspfetch v%s    X / HOME: exit    refreshes every second", PSPFETCH_VERSION);
+    pspDebugScreenPrintf("pspfetch v%s    X / HOME: exit    [ ]: screenshot", PSPFETCH_VERSION);
+}
+
+static void put32(u8 *p, u32 v) {
+    p[0] = v;
+    p[1] = v >> 8;
+    p[2] = v >> 16;
+    p[3] = v >> 24;
+}
+
+// Write the visible 480x272 framebuffer as a 24-bit BMP, which the XMB Photo app opens.
+static int save_bmp(const char *path) {
+    static u8 line[480 * 3];
+    u8 hdr[54] = {'B', 'M'};
+    put32(hdr + 2, sizeof hdr + 272 * sizeof line); // file size
+    put32(hdr + 10, sizeof hdr);                     // pixel data offset
+    put32(hdr + 14, 40);                             // BITMAPINFOHEADER size
+    put32(hdr + 18, 480);
+    put32(hdr + 22, 272); // positive height: rows are stored bottom-up
+    hdr[26] = 1;          // planes
+    hdr[28] = 24;         // bits per pixel
+
+    void *top;
+    int bufw, fmt;
+    sceDisplayGetFrameBuf(&top, &bufw, &fmt, PSP_DISPLAY_SETBUF_IMMEDIATE);
+    // pspDebugScreen draws in 8888 (0xAABBGGRR); read VRAM through its uncached mirror.
+    const u32 *fb = (const u32 *)((u32)top | 0x40000000);
+
+    SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (fd < 0) return fd;
+    int ok = sceIoWrite(fd, hdr, sizeof hdr) == sizeof hdr;
+    for (int y = 271; y >= 0 && ok; y--) {
+        for (int x = 0; x < 480; x++) {
+            u32 p = fb[y * bufw + x];
+            line[x * 3] = p >> 16; // BMP pixels are B, G, R
+            line[x * 3 + 1] = p >> 8;
+            line[x * 3 + 2] = p;
+        }
+        ok = sceIoWrite(fd, line, sizeof line) == sizeof line;
+    }
+    sceIoClose(fd);
+    if (ok) return 0;
+    sceIoRemove(path); // don't leave a truncated image behind (e.g. memory stick full)
+    return -1;
+}
+
+static void screenshot(void) {
+    ScePspDateTime t;
+    char path[64];
+    sceRtcGetCurrentClockLocalTime(&t);
+    sceIoMkdir("ms0:/PICTURE", 0777); // fails harmlessly when it already exists
+    snprintf(path, sizeof path, "ms0:/PICTURE/pspfetch_%04d%02d%02d_%02d%02d%02d.bmp",
+             t.year, t.month, t.day, t.hour, t.minute, t.second);
+    int err = save_bmp(path);
+    if (err < 0) snprintf(status, sizeof status, "Screenshot failed (0x%08X)", err);
+    else snprintf(status, sizeof status, "Saved %s", path);
 }
 
 static int exit_cb(int a, int b, void *c) {
@@ -370,8 +429,15 @@ int main(void) {
         if (frame % 60 == 0) draw(nick, model);
         sceDisplayWaitVblankStart();
         sceCtrlPeekBufferPositive(&pad, 1);
-        if ((pad.Buttons & ~prev) & PSP_CTRL_CROSS) break;
+        u32 pressed = pad.Buttons & ~prev;
         prev = pad.Buttons;
+        if (pressed & PSP_CTRL_CROSS) break;
+        if (pressed & PSP_CTRL_SQUARE) {
+            status[0] = '\0';
+            draw(nick, model); // capture without the previous status line
+            screenshot();
+            draw(nick, model);
+        }
     }
 
     sceKernelExitGame();
